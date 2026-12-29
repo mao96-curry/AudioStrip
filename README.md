@@ -8,8 +8,15 @@
 
 ![宣传片封面](docs/promo-cover.png)
 
-> 宣传片：`docs/promo.html` —— 16:9，用浏览器打开会自动循环播放；空格暂停、`R` 重播、`F` 全屏。
-> 需要定格某一帧或录屏时用 `?still=1&t=4200`（毫秒），例如 `promo.html?scene=3&still=1&t=4300`。
+---
+
+## 宣传片
+
+- **视频**：`docs/promo.mp4` —— 1920×1080 / 30fps / 约 29 秒，H.264（yuv420p + faststart），可直接发微信、B 站或 X。
+- **可交互版**：`docs/promo.html` —— 浏览器打开自动循环播放；空格暂停、`R` 重播、`F` 全屏；
+  `promo.html?scene=3&still=1&t=4300` 可定格任意一帧。
+- **重新导出**：`python tools/render_promo.py` —— 无头 Chrome 逐帧渲染（CDP）+ ffmpeg 编码，
+  依赖 `websocket-client`、`imageio-ffmpeg`。
 
 ---
 

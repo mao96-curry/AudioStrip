@@ -412,9 +412,10 @@
   // ---------- 时间线 ----------
   let t = 0, last = performance.now(), paused = false, cur = -1;
 
-  // ?scene=N 直接跳到第 N 场（1~5）；?still=1&t=毫秒 定格在某一帧（截图用）
+  // ?scene=N 跳场；?still=1&t=毫秒 定格（截图）；?render=1 交给 window.__seek 逐帧驱动（导出视频）
   const Q = new URLSearchParams(location.search);
   const STILL = Q.get('still') === '1';
+  const SEEK = STILL || Q.get('render') === '1';
   (function () {
     const m = /[?&]scene=(\d)/.exec(location.search);
     let base = 0;
@@ -431,62 +432,63 @@
     }
   })();
 
-  function setScene(i) {
-    if (i === cur) return;
-    scenes.forEach(s => s.el.classList.remove('on'));
-    const sc = scenes[i].el;
-    if (STILL) sc.style.transition = 'none';
-    sc.classList.add('on');
-    cur = i;
-    // 定格模式：把该场景内的 CSS 动画快进到指定时刻并暂停
-    if (STILL) {
-      const into = t - (() => { let a = 0; for (let k = 0; k < i; k++) a += scenes[k].d; return a; })();
-      for (const n of [sc, ...sc.querySelectorAll('*')]) {
-        const nm = getComputedStyle(n).animationName;
-        if (nm && nm !== 'none') {
-          n.style.animationDelay = (-into / 1000).toFixed(2) + 's';
-          n.style.animationPlayState = 'paused';
-        }
-      }
-      return;
-    }
-    // 让场景里的 CSS 动画每次进场都重播
+  // 记住每个动画元素的原始延迟，便于逐帧定格
+  function noteAnims(sc) {
     for (const n of [sc, ...sc.querySelectorAll('*')]) {
-      const nm = getComputedStyle(n).animationName;
-      if (nm && nm !== 'none') {
-        n.style.animation = 'none';
-        void n.offsetWidth;
-        n.style.animation = '';
+      if (n.dataset.od === undefined) {
+        const st = getComputedStyle(n);
+        if (st.animationName && st.animationName !== 'none') {
+          n.dataset.od = String(parseFloat(st.animationDelay) || 0);
+        }
       }
     }
   }
 
-  function loop(now) {
-    const dt = Math.min(80, now - last);
-    last = now;
-    if (!paused) t += dt;
-    if (t >= total) t = 0;
+  function freezeAnims(sc, into) {
+    for (const n of [sc, ...sc.querySelectorAll('*')]) {
+      if (n.dataset.od === undefined) continue;
+      n.style.animation = 'none';
+      void n.offsetWidth;
+      n.style.animation = '';
+      n.style.animationDelay = ((parseFloat(n.dataset.od) || 0) - into / 1000).toFixed(3) + 's';
+      n.style.animationPlayState = 'paused';
+      n.style.animationFillMode = 'both';
+    }
+  }
 
+  function setScene(i) {
+    if (i === cur) return;
+    scenes.forEach(s => s.el.classList.remove('on'));
+    const sc = scenes[i].el;
+    if (SEEK) sc.style.transition = 'none';
+    sc.classList.add('on');
+    cur = i;
+    noteAnims(sc);
+    if (SEEK) return;             // 定格模式：由 applyFrame 每帧设置偏移
+    // 正常播放：让该场景的 CSS 动画每次进场都重播
+    for (const n of [sc, ...sc.querySelectorAll('*')]) {
+      if (n.dataset.od === undefined) continue;
+      n.style.animation = 'none';
+      void n.offsetWidth;
+      n.style.animation = '';
+    }
+  }
+
+  function applyFrame() {
     let acc = 0, idx = 0;
     for (let i = 0; i < scenes.length; i++) {
       if (t >= acc && t < acc + scenes[i].d) { idx = i; break; }
       acc += scenes[i].d;
     }
     setScene(idx);
+    const into = t - acc;
     prog.style.width = (t / total * 100).toFixed(2) + '%';
 
     // 场景 3：宽度数值 1240 → 1600
     if (idx === 2) {
-      let st = 0;
-      for (let i = 0; i < 2; i++) st += scenes[i].d;
-      const p = Math.min(1, Math.max(0, (t - st - 400) / 3400));
+      const p = Math.min(1, Math.max(0, (t - acc - 400) / 3400));
       const e = 1 - Math.pow(1 - p, 3);
-      const v = Math.round(1240 + 360 * e);
-      wval.textContent = v + ' px';
-      document.querySelectorAll('#s3 .track.anim i')[0].style.width = (30 + 32 * e) + '%';
-      document.querySelectorAll('#s3 .track.anim u')[0].style.left = (30 + 32 * e) + '%';
-      const mini = document.getElementById('mini');
-      mini.style.width = (30 + 32 * e) + '%';
+      wval.textContent = Math.round(1240 + 360 * e) + ' px';
     } else {
       wval.textContent = '1600 px';
     }
@@ -494,16 +496,35 @@
     // 频谱动画
     const tt = t / 1000;
     for (const s of strips) {
-      const visible = s.el.closest('.scene').classList.contains('on');
-      if (!visible) continue;
+      if (!s.el.closest('.scene').classList.contains('on')) continue;
       for (let i = 0; i < s.items.length; i++) {
-        const h = envelope(i, tt, s.items.length);
-        s.items[i].style.transform = 'scaleY(' + h.toFixed(3) + ')';
+        s.items[i].style.transform = 'scaleY(' + envelope(i, tt, s.items.length).toFixed(3) + ')';
       }
     }
+    if (SEEK) freezeAnims(scenes[idx].el, into);
+    return idx;
+  }
+
+  function loop(now) {
+    const dt = Math.min(80, now - last);
+    last = now;
+    if (!paused) t += dt;
+    if (t >= total) t = 0;
+    applyFrame();
     requestAnimationFrame(loop);
   }
   requestAnimationFrame(loop);
+
+  // 供导出视频/截图使用：跳到任意毫秒
+  window.__seek = function (ms) {
+    paused = true;
+    t = Math.max(0, Math.min(total - 1, ms));
+    applyFrame();
+    return t;
+  };
+  window.__total = total;
+  window.__fps = 30;
+  window.__ready = true;
 
   // ---------- 控制 ----------
   const hud = document.getElementById('hud');
